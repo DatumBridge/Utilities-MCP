@@ -14,21 +14,28 @@ import threading
 import zipfile
 from dataclasses import dataclass
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple
 from pptx import Presentation
-from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.dml.color import RGBColor as PptxRGB
+from pptx.enum.shapes import MSO_AUTO_SHAPE_TYPE, MSO_SHAPE_TYPE
+from pptx.enum.text import PP_ALIGN, PP_PARAGRAPH_ALIGNMENT
 from pptx.util import Emu, Inches, Pt
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.opc.constants import RELATIONSHIP_TYPE
-from docx.oxml import parse_xml
+from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsmap, qn
+from docx.shared import Pt as DocxPt, RGBColor as DocxRGB
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 from lxml import etree
 
 from app.core.exceptions import OfficeDocumentError
 from app.services.base64_forms import standard_base64
+from app.services.office_design import OfficeDesign, parse_design
 from app.services.xlsx_package import XlsxPackage
 
 MAX_BYTES = 8 * 1024 * 1024
@@ -90,8 +97,13 @@ def create_docx(
     title: str | None = None,
     paragraphs: list | None = None,
     tables: list | None = None,
+    design=None,
+    template_id: str | None = None,
+    layout: str | None = None,
+    emphasis: str | None = None,
 ) -> OfficeFile:
     name = _file_name(file_name, "docx")
+    style = _resolve_style(design, kind="docx", layout=layout, template_id=template_id, emphasis=emphasis)
     budget = _new_budget()
     heading = _optional_text(title, "title")
     blocks = [
@@ -106,13 +118,26 @@ def create_docx(
         )
     if heading is not None:
         _charge_text(budget, [heading])
+    if style.master_content_base64:
+        return _create_docx_from_master(
+            name=name,
+            style=style,
+            heading=heading,
+            blocks=blocks,
+            tables=parsed_tables,
+        )
     document = Document()
+    _apply_docx_theme(document, style)
+    if style.layout == "full" and style.display_name:
+        cover = document.add_paragraph(style.display_name)
+        _style_docx_run(cover.runs[0] if cover.runs else cover.add_run(style.display_name), style, size=12, bold=True, color=style.accent)
     if heading is not None:
-        document.add_heading(heading, level=1)
+        _add_docx_paragraph(document, heading, 1, style)
     for text, level in blocks:
-        _add_docx_paragraph(document, text, level)
+        _add_docx_paragraph(document, text, level, style, emphasis=style.emphasis)
     for table in parsed_tables:
-        _add_docx_table(document, table)
+        _add_docx_table(document, table, style)
+    _add_docx_footer(document, style)
     return _package(document, name, "docx")
 
 
@@ -148,9 +173,20 @@ def update_docx(
     return _package(document, name, "docx", replacements=matched)
 
 
-def create_xlsx(*, file_name: str | None = None, sheets: list | None = None) -> OfficeFile:
+def create_xlsx(
+    *,
+    file_name: str | None = None,
+    sheets: list | None = None,
+    design=None,
+    template_id: str | None = None,
+    layout: str | None = None,
+    emphasis: str | None = None,
+) -> OfficeFile:
     name = _file_name(file_name, "xlsx")
+    style = _resolve_style(design, kind="xlsx", layout=layout, template_id=template_id, emphasis=emphasis)
     parsed = _parse_sheets(sheets, required=True, budget=_new_budget())
+    if style.master_content_base64:
+        return _create_xlsx_from_master(name=name, style=style, sheets=parsed)
     workbook = Workbook()
     default = workbook.active
     # openpyxl's default sheet is named Sheet. Rename it before create_sheet so a
@@ -158,7 +194,7 @@ def create_xlsx(*, file_name: str | None = None, sheets: list | None = None) -> 
     default.title = _unused_sheet_title({spec["name"].casefold() for spec in parsed})
     for spec in parsed:
         worksheet = workbook.create_sheet(spec["name"])
-        _write_sheet_body(worksheet, spec["headers"], spec["rows"])
+        _write_sheet_body(worksheet, spec["headers"], spec["rows"], style)
     workbook.remove(default)
     return _package(workbook, name, "xlsx")
 
@@ -206,14 +242,28 @@ def update_xlsx(
     return _finish(package.save(), name, kind)
 
 
-def create_pptx(*, file_name: str | None = None, slides: list | None = None) -> OfficeFile:
+def create_pptx(
+    *,
+    file_name: str | None = None,
+    slides: list | None = None,
+    design=None,
+    template_id: str | None = None,
+    layout: str | None = None,
+    emphasis: str | None = None,
+) -> OfficeFile:
     name = _file_name(file_name, "pptx")
+    style = _resolve_style(design, kind="pptx", layout=layout, template_id=template_id, emphasis=emphasis)
     parsed = _parse_slides(slides, required=True, budget=_new_budget())
+    if style.master_content_base64:
+        return _create_pptx_from_master(name=name, style=style, slides=parsed)
     presentation = Presentation()
     presentation.slide_width = Inches(13.333333)
     presentation.slide_height = Inches(7.5)
-    for spec in parsed:
-        _add_slide(presentation, spec)
+    for index, spec in enumerate(parsed):
+        slide_layout = style.layout
+        if len(parsed) > 1 and index == 0 and style.layout == "bullets" and not spec["bullets"]:
+            slide_layout = "title"
+        _add_slide(presentation, spec, style, layout_override=slide_layout, slide_number=index + 1)
     return _package(presentation, name, "pptx")
 
 
@@ -249,6 +299,222 @@ def update_pptx(
     for spec in slides:
         _add_slide(presentation, spec)
     return _package(presentation, name, "pptx", replacements=matched)
+
+
+def _resolve_style(design, *, kind: str, layout: str | None = None, template_id: str | None = None, emphasis: str | None = None) -> OfficeDesign:
+    payload = design
+    if hasattr(design, "model_dump"):
+        payload = design.model_dump()
+    if not isinstance(payload, dict):
+        payload = {}
+    else:
+        payload = dict(payload)
+    if layout:
+        payload["layout"] = layout
+    if template_id:
+        payload["template_id"] = template_id
+    if emphasis:
+        payload["emphasis"] = emphasis
+    return parse_design(payload or None, kind=kind)
+
+
+def _docx_rgb(hex_color: str) -> DocxRGB:
+    value = hex_color.lstrip("#")
+    return DocxRGB.from_string(value)
+
+
+def _style_docx_run(run, style: OfficeDesign, *, size: int, bold: bool = False, color: str | None = None) -> None:
+    run.font.name = style.font
+    run.font.size = DocxPt(size)
+    run.font.bold = bold
+    run.font.color.rgb = _docx_rgb(color or style.ink)
+    # Set East Asian / ASCII font for Word.
+    rpr = run._element.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.append(rfonts)
+    rfonts.set(qn("w:ascii"), style.font)
+    rfonts.set(qn("w:hAnsi"), style.font)
+
+
+def _set_docx_cell_shading(cell, hex_color: str) -> None:
+    shading = OxmlElement("w:shd")
+    shading.set(qn("w:fill"), hex_color)
+    shading.set(qn("w:val"), "clear")
+    cell._tc.get_or_add_tcPr().append(shading)
+
+
+def _style_docx_cell_text(cell, style: OfficeDesign, *, bold: bool) -> None:
+    for paragraph in cell.paragraphs:
+        for run in paragraph.runs:
+            _style_docx_run(run, style, size=10, bold=bold, color="#FFFFFF" if bold else style.ink)
+
+
+def _style_docx_header_row(row, style: OfficeDesign) -> None:
+    for cell in row.cells:
+        _set_docx_cell_shading(cell, style.accent_hex)
+        if not cell.paragraphs[0].runs and cell.text:
+            cell.paragraphs[0].clear()
+            cell.paragraphs[0].add_run(cell.text)
+        for paragraph in cell.paragraphs:
+            if not paragraph.runs and cell.text:
+                paragraph.add_run(cell.text)
+            for run in paragraph.runs:
+                _style_docx_run(run, style, size=10, bold=True, color="#FFFFFF")
+
+
+def _apply_docx_theme(document, style: OfficeDesign) -> None:
+    normal = document.styles["Normal"]
+    normal.font.name = style.font
+    normal.font.size = DocxPt(11)
+    normal.font.color.rgb = _docx_rgb(style.ink)
+
+
+def _add_docx_footer(document, style: OfficeDesign) -> None:
+    section = document.sections[0]
+    footer = section.footer
+    footer.is_linked_to_previous = False
+    paragraph = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    label = style.footer.strip()
+    if label:
+        run = paragraph.add_run(label + "  ·  ")
+        _style_docx_run(run, style, size=9, color=style.line)
+    # PAGE field
+    run = paragraph.add_run()
+    fld_begin = OxmlElement("w:fldChar")
+    fld_begin.set(qn("w:fldCharType"), "begin")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = " PAGE "
+    fld_end = OxmlElement("w:fldChar")
+    fld_end.set(qn("w:fldCharType"), "end")
+    run._r.append(fld_begin)
+    run._r.append(instr)
+    run._r.append(fld_end)
+    _style_docx_run(run, style, size=9, color=style.line)
+
+
+def _style_xlsx_header_row(worksheet, headers: list[str], style: OfficeDesign) -> None:
+    fill = PatternFill("solid", fgColor=style.accent_hex)
+    font = Font(name=style.font, bold=True, color="FFFFFF", size=11)
+    border = Border(
+        left=Side(style="thin", color=style.line_hex),
+        right=Side(style="thin", color=style.line_hex),
+        top=Side(style="thin", color=style.line_hex),
+        bottom=Side(style="thin", color=style.line_hex),
+    )
+    for index in range(1, len(headers) + 1):
+        cell = worksheet.cell(row=1, column=index)
+        cell.fill = fill
+        cell.font = font
+        cell.border = border
+        cell.alignment = Alignment(vertical="center")
+
+
+def _style_xlsx_body_row(worksheet, row_index: int, width: int, style: OfficeDesign, *, banded: bool) -> None:
+    fill = PatternFill("solid", fgColor=style.soft_hex) if banded else None
+    font = Font(name=style.font, color=style.ink_hex, size=11)
+    border = Border(
+        left=Side(style="thin", color=style.line_hex),
+        right=Side(style="thin", color=style.line_hex),
+        top=Side(style="thin", color=style.line_hex),
+        bottom=Side(style="thin", color=style.line_hex),
+    )
+    for index in range(1, max(width, 1) + 1):
+        cell = worksheet.cell(row=row_index, column=index)
+        if fill is not None:
+            cell.fill = fill
+        cell.font = font
+        cell.border = border
+
+
+def _finish_xlsx_sheet(worksheet, headers: list[str], rows: list[list], style: OfficeDesign) -> None:
+    width = len(headers) if headers else max((len(row) for row in rows), default=1)
+    if headers:
+        worksheet.freeze_panes = "A2"
+        last_col = get_column_letter(width)
+        last_row = 1 + len(rows)
+        worksheet.auto_filter.ref = f"A1:{last_col}{last_row}"
+    for column in range(1, width + 1):
+        values = []
+        if headers and column <= len(headers):
+            values.append(str(headers[column - 1]))
+        for row in rows:
+            if column <= len(row) and row[column - 1] is not None:
+                values.append(str(row[column - 1]))
+        length = max((len(value) for value in values), default=8)
+        worksheet.column_dimensions[get_column_letter(column)].width = max(12, min(40, length + 2))
+    if style.emphasis and headers:
+        for index, header in enumerate(headers, start=1):
+            if style.emphasis.casefold() in str(header).casefold():
+                for row_index in range(2, 2 + len(rows)):
+                    cell = worksheet.cell(row=row_index, column=index)
+                    cell.font = Font(name=style.font, bold=True, color=style.accent_hex, size=11)
+
+
+def _slot_replacements(style: OfficeDesign, heading: str | None, blocks: list[tuple[str, int]]) -> list[tuple[str, str]]:
+    edits = [
+        ("{{display_name}}", style.display_name),
+        ("{{footer}}", style.footer),
+        ("{{title}}", heading or ""),
+    ]
+    for index, (text, _) in enumerate(blocks, start=1):
+        edits.append((f"{{{{p{index}}}}}", text))
+        edits.append((f"{{{{paragraph_{index}}}}}", text))
+    return [(find, replace) for find, replace in edits if find]
+
+
+def _create_docx_from_master(*, name: str, style: OfficeDesign, heading, blocks, tables) -> OfficeFile:
+    document = _open_docx(_decode_package(style.master_content_base64 or "", "docx"))
+    edits = _slot_replacements(style, heading, blocks)
+    matched = _replace_docx(document, edits) if edits else 0
+    body_text = "\n".join(paragraph.text or "" for paragraph in document.paragraphs)
+    if matched == 0:
+        if heading and heading not in body_text:
+            _add_docx_paragraph(document, heading, 1)
+        for text, level in blocks:
+            if text not in body_text:
+                _add_docx_paragraph(document, text, level)
+        for table in tables:
+            _add_docx_table(document, table)
+    elif tables:
+        for table in tables:
+            _add_docx_table(document, table)
+    return _package(document, name, "docx")
+
+
+def _create_xlsx_from_master(*, name: str, style: OfficeDesign, sheets: list[dict]) -> OfficeFile:
+    raw = _decode_package(style.master_content_base64 or "", "xlsx")
+    workbook = load_workbook(io.BytesIO(raw))
+    for spec in sheets:
+        if spec["name"] in workbook.sheetnames:
+            worksheet = workbook[spec["name"]]
+        else:
+            worksheet = workbook.create_sheet(spec["name"])
+        # Clear used range lightly by overwriting from A1.
+        _write_sheet_body(worksheet, spec["headers"], spec["rows"])
+    return _package(workbook, name, "xlsx")
+
+
+def _create_pptx_from_master(*, name: str, style: OfficeDesign, slides: list[dict]) -> OfficeFile:
+    presentation = _open_pptx(_decode_package(style.master_content_base64 or "", "pptx"))
+    edits = [("{{display_name}}", style.display_name), ("{{footer}}", style.footer)]
+    for index, spec in enumerate(slides):
+        edits.append((f"{{{{title_{index + 1}}}}}", spec["title"]))
+        edits.append((f"{{{{slide_{index + 1}_title}}}}", spec["title"]))
+        for bullet_index, bullet in enumerate(spec["bullets"], start=1):
+            edits.append((f"{{{{slide_{index + 1}_b{bullet_index}}}}}", bullet))
+    if edits:
+        _replace_pptx(presentation, [(find, replace) for find, replace in edits if find])
+    # Append remaining slides when the master is shorter than requested content.
+    existing = len(presentation.slides)
+    for index, spec in enumerate(slides):
+        if index < existing:
+            continue
+        _add_slide(presentation, spec, style, layout_override="bullets", slide_number=index + 1)
+    return _package(presentation, name, "pptx")
 
 
 def _file_name(name: str | None, kind: str) -> str:
@@ -375,14 +641,26 @@ def _parse_replacements(values) -> list[tuple[str, str]]:
     return edits
 
 
-def _add_docx_paragraph(document, text: str, level: int) -> None:
+def _add_docx_paragraph(document, text: str, level: int, style: OfficeDesign | None = None, *, emphasis: str = "") -> None:
     if level == 0:
-        document.add_paragraph(text)
+        paragraph = document.add_paragraph()
+        run = paragraph.add_run(text)
+        if style is not None:
+            highlight = bool(emphasis) and emphasis.casefold() in text.casefold()
+            _style_docx_run(run, style, size=11, bold=highlight, color=style.accent if highlight else style.ink)
+            if style.layout == "compact":
+                paragraph.paragraph_format.space_after = DocxPt(4)
+            else:
+                paragraph.paragraph_format.space_after = DocxPt(8)
+            paragraph.paragraph_format.line_spacing = 1.15
         return
-    document.add_heading(text, level=level)
+    heading = document.add_heading(text, level=level)
+    if style is not None and heading.runs:
+        size = {1: 18, 2: 14, 3: 12}.get(level, 12)
+        _style_docx_run(heading.runs[0], style, size=size, bold=True, color=style.accent)
 
 
-def _add_docx_table(document, spec: dict) -> None:
+def _add_docx_table(document, spec: dict, style: OfficeDesign | None = None) -> None:
     headers = spec["headers"]
     data_rows = spec["rows"]
     width = spec["width"]
@@ -396,15 +674,24 @@ def _add_docx_table(document, spec: dict) -> None:
         for index, header in enumerate(headers):
             table.rows[0].cells[index].text = header
         body = data_rows
+        if style is not None:
+            _style_docx_header_row(table.rows[0], style)
     else:
         first = data_rows[0]
         for index in range(width):
             table.rows[0].cells[index].text = first[index] if index < len(first) else ""
         body = data_rows[1:]
-    for row in body:
+    for row_index, row in enumerate(body):
         cells = table.add_row().cells
         for index in range(width):
             cells[index].text = row[index] if index < len(row) else ""
+        if style is not None and row_index % 2 == 1:
+            for cell in cells:
+                _set_docx_cell_shading(cell, style.soft_hex)
+                _style_docx_cell_text(cell, style, bold=False)
+        elif style is not None:
+            for cell in cells:
+                _style_docx_cell_text(cell, style, bold=False)
 
 
 def _replace_runs(runs: list, find: str, replace: str) -> int:
@@ -659,13 +946,21 @@ def _write_row(worksheet, row_index: int, values: list) -> None:
         _write_cell(worksheet.cell(row=row_index, column=column), value)
 
 
-def _write_sheet_body(worksheet, headers: list[str], rows: list[list]) -> None:
+def _write_sheet_body(worksheet, headers: list[str], rows: list[list], style: OfficeDesign | None = None) -> None:
     next_row = 1
     if headers:
         _write_row(worksheet, 1, headers)
         next_row = 2
+        if style is not None:
+            _style_xlsx_header_row(worksheet, headers, style)
     for offset, row in enumerate(rows):
         _write_row(worksheet, next_row + offset, row)
+        if style is not None and offset % 2 == 1:
+            _style_xlsx_body_row(worksheet, next_row + offset, max(len(row), len(headers)), style, banded=True)
+        elif style is not None:
+            _style_xlsx_body_row(worksheet, next_row + offset, max(len(row), len(headers)), style, banded=False)
+    if style is not None:
+        _finish_xlsx_sheet(worksheet, headers, rows, style)
 
 
 def _parse_slides(values, *, required: bool, budget: dict[str, int]) -> list[dict]:
@@ -725,35 +1020,85 @@ def _blank_layout(presentation):
     return min(presentation.slide_layouts, key=lambda layout: len(list(layout.placeholders)))
 
 
-def _add_slide(presentation, spec: dict) -> None:
+def _add_slide(
+    presentation,
+    spec: dict,
+    style: OfficeDesign | None = None,
+    *,
+    layout_override: str | None = None,
+    slide_number: int = 1,
+) -> None:
+    style = style or parse_design(None, kind="pptx")
+    layout_name = layout_override or style.layout
     slide = presentation.slides.add_slide(_blank_layout(presentation))
     width = presentation.slide_width or Inches(13.333333)
-    left = Inches(0.5)
-    box_width = max(int(width - Inches(1)), int(Inches(4)))
-    title_box = slide.shapes.add_textbox(left, Inches(0.35), Emu(box_width), Inches(1.15))
+    height = presentation.slide_height or Inches(7.5)
+    accent_bar = slide.shapes.add_shape(
+        MSO_AUTO_SHAPE_TYPE.RECTANGLE,
+        Inches(0),
+        Inches(0),
+        Inches(0.18),
+        Emu(int(height)),
+    )
+    accent_bar.fill.solid()
+    accent_bar.fill.fore_color.rgb = PptxRGB.from_string(style.accent_hex)
+    accent_bar.line.fill.background()
+
+    left = Inches(0.55)
+    box_width = max(int(width - Inches(1.1)), int(Inches(4)))
+    title_top = Inches(2.6) if layout_name in ("title", "section") else Inches(0.4)
+    title_box = slide.shapes.add_textbox(left, title_top, Emu(box_width), Inches(1.3))
     title_box.name = "Title"
     title_frame = title_box.text_frame
     title_frame.word_wrap = True
     title_paragraph = title_frame.paragraphs[0]
-    title_paragraph.text = spec["title"]
+    title_paragraph.text = spec["title"] or style.display_name
+    if layout_name in ("title", "section"):
+        title_paragraph.alignment = PP_ALIGN.LEFT
     if title_paragraph.runs:
-        title_paragraph.runs[0].font.size = Pt(32)
+        title_paragraph.runs[0].font.size = Pt(40 if layout_name == "title" else 32)
         title_paragraph.runs[0].font.bold = True
-    body = slide.shapes.add_textbox(left, Inches(1.7), Emu(box_width), Inches(5.2))
-    body.name = "Body"
-    body_frame = body.text_frame
-    body_frame.word_wrap = True
+        title_paragraph.runs[0].font.color.rgb = PptxRGB.from_string(style.ink_hex)
+        title_paragraph.runs[0].font.name = style.font
+
+    if layout_name == "title" and style.display_name and spec["title"]:
+        sub = slide.shapes.add_textbox(left, Inches(4.1), Emu(box_width), Inches(0.6))
+        sub.name = "Subtitle"
+        sub_p = sub.text_frame.paragraphs[0]
+        sub_p.text = style.display_name
+        if sub_p.runs:
+            sub_p.runs[0].font.size = Pt(18)
+            sub_p.runs[0].font.color.rgb = PptxRGB.from_string(style.accent_hex)
+            sub_p.runs[0].font.name = style.font
+
     bullets = spec["bullets"]
-    if bullets:
-        body_frame.paragraphs[0].text = bullets[0]
-        if body_frame.paragraphs[0].runs:
-            body_frame.paragraphs[0].runs[0].font.size = Pt(20)
-        for bullet in bullets[1:]:
-            paragraph = body_frame.add_paragraph()
+    if layout_name == "bullets" and bullets:
+        body = slide.shapes.add_textbox(left, Inches(1.85), Emu(box_width), Inches(4.8))
+        body.name = "Body"
+        body_frame = body.text_frame
+        body_frame.word_wrap = True
+        for index, bullet in enumerate(bullets):
+            paragraph = body_frame.paragraphs[0] if index == 0 else body_frame.add_paragraph()
             paragraph.text = bullet
             paragraph.level = 0
+            paragraph.space_after = Pt(10)
             if paragraph.runs:
                 paragraph.runs[0].font.size = Pt(20)
+                paragraph.runs[0].font.name = style.font
+                color = style.accent if style.emphasis and style.emphasis.casefold() in bullet.casefold() else style.ink
+                paragraph.runs[0].font.color.rgb = PptxRGB.from_string(color.lstrip("#"))
+                paragraph.runs[0].font.bold = bool(style.emphasis and style.emphasis.casefold() in bullet.casefold())
+
+    number = slide.shapes.add_textbox(Emu(int(width - Inches(1.2))), Emu(int(height - Inches(0.45))), Inches(0.8), Inches(0.3))
+    number.name = "SlideNumber"
+    num_p = number.text_frame.paragraphs[0]
+    num_p.text = str(slide_number)
+    num_p.alignment = PP_PARAGRAPH_ALIGNMENT.RIGHT
+    if num_p.runs:
+        num_p.runs[0].font.size = Pt(12)
+        num_p.runs[0].font.color.rgb = PptxRGB.from_string(style.line_hex)
+        num_p.runs[0].font.name = style.font
+
     if spec["notes"]:
         slide.notes_slide.notes_text_frame.text = spec["notes"]
 

@@ -122,3 +122,27 @@ class PptxSetTitle(_Item):
         description="New title text.",
         json_schema_extra={"x-datumbridge-encoding": "plain"},
     )
+
+
+class OfficeDesignTokens(_Item):
+    ink: Optional[str] = Field(default=None, description="Body text color #RRGGBB.")
+    accent: Optional[str] = Field(default=None, description="Accent color #RRGGBB.")
+    accent_soft: Optional[str] = Field(default=None, description="Soft band color #RRGGBB.")
+    line: Optional[str] = Field(default=None, description="Border/line color #RRGGBB.")
+    font: Optional[str] = Field(default=None, description="Calibri, Calibri Light, Aptos, Arial, or Times New Roman.")
+
+
+class OfficeDesignSpec(_Item):
+    """Runtime-filled design object. Deep should not invent colors; the agent binds this."""
+
+    tokens: Optional[OfficeDesignTokens] = Field(default=None, description="Visual tokens.")
+    layout: Optional[str] = Field(default=None, description="Closed layout for this file kind.")
+    display_name: Optional[Text] = Field(default=None, description="Company display name.")
+    footer: Optional[Text] = Field(default=None, description="Footer line.")
+    emphasis: Optional[Text] = Field(default=None, description="Section or column name to accent.")
+    template_id: Optional[str] = Field(default=None, description="Resolved template id.")
+    master_content_base64: Optional[str] = Field(
+        default=None,
+        description="Optional master OOXML as standard Base64.",
+        json_schema_extra={"x-datumbridge-encoding": "base64"},
+    )

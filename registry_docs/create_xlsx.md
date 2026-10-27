@@ -24,8 +24,12 @@ When the user wants a new Excel workbook. Then pass `content_base64` and `file_n
 |---|---|---|---|---|---|
 | `sheets` | yes | array | `[{"name": "Budget", "headers": ["Item", "Qty"], "rows": [["Paper", 2]]}]` | — | At least one sheet. Cell values are strings, numbers, booleans, or null. |
 | `file_name` | no | string | `"budget.xlsx"` | — | Base name ending with `.xlsx`. Default `workbook.xlsx`. Not a path. |
+| `design` | no | object | — | — | Filled by the agent from the workspace document design. Do not invent colors. Omit this field. |
+| `template_id` | no | string | `"budget"` | — | Template id from the Document design menu. |
+| `layout` | no | string | `"table"` | — | Closed layout (`table`). |
+| `emphasis` | no | string | `"Qty"` | — | Header name to accent. |
 
-Sheet names are 1–31 characters and must not contain `\ / * ? : [ ]`.
+Sheet names are 1–31 characters and must not contain `\ / * ? : [ ]`. Header rows are styled, frozen, and filtered when painted.
 
 ## Success fields
 

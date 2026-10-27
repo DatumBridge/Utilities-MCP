@@ -24,8 +24,12 @@ When the user wants a new Word document. Then pass `content_base64` and `file_na
 | `title` | no | string | `"Notes"` | — | Written first as Heading 1. |
 | `paragraphs` | no | array | `[{"text": "Hello", "heading_level": 0}]` | — | After the title. `heading_level` is 0 (body), 1, 2, or 3. |
 | `tables` | no | array | `[{"headers": ["Item", "Qty"], "rows": [["Paper", "2"]]}]` | — | Appended after paragraphs. Cells are strings. An empty paragraph separates adjacent tables so Word keeps them apart. |
+| `design` | no | object | — | — | Filled by the agent from the workspace document design. Do not invent colors. Omit this field. |
+| `template_id` | no | string | `"quote"` | — | Template id from the Document design menu. Runtime resolves it into `design`. |
+| `layout` | no | string | `"compact"` | — | `full` or `compact` from the menu. |
+| `emphasis` | no | string | `"Cost"` | — | Section name to accent. |
 
-Provide a title, at least one paragraph, or at least one table.
+Provide a title, at least one paragraph, or at least one table. Paint uses the bound `design` or the Weaver fallback.
 
 ## Success fields
 

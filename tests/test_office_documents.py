@@ -35,6 +35,16 @@ def _docx_text(payload: str) -> str:
     return "\n".join(parts)
 
 
+def _zip_has_color(payload: str, hex_color: str) -> bool:
+    needle = hex_color.lstrip("#").upper().encode("ascii")
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(payload))) as package:
+        for info in package.infolist():
+            if info.filename.endswith(".xml"):
+                if needle in package.read(info.filename).upper():
+                    return True
+    return False
+
+
 def test_create_docx_title_paragraph_table_and_unicode():
     result = create_docx(
         file_name="Notes.docx",
@@ -50,6 +60,34 @@ def test_create_docx_title_paragraph_table_and_unicode():
     assert "Tiếng Việt" in text
     assert "Hello" in text
     assert "Paper | 2" in text
+    assert _zip_has_color(result.content_base64, "0F766E")
+
+
+def test_create_docx_uses_design_accent_and_footer():
+    result = create_docx(
+        title="Quote",
+        paragraphs=[{"text": "Cost section"}],
+        tables=[{"headers": ["Item", "Cost"], "rows": [["Paper", "2"]]}],
+        design={
+            "display_name": "Acme",
+            "footer": "Acme · Confidential",
+            "layout": "full",
+            "emphasis": "Cost",
+            "tokens": {
+                "ink": "#0F172A",
+                "accent": "#ABCDEF",
+                "accent_soft": "#F8FAFC",
+                "line": "#E2E8F0",
+                "font": "Arial",
+            },
+        },
+    )
+    assert _zip_has_color(result.content_base64, "ABCDEF")
+    text = _docx_text(result.content_base64)
+    assert "Acme" in text
+    document = Document(io.BytesIO(base64.b64decode(result.content_base64)))
+    footer_text = "\n".join(p.text for p in document.sections[0].footer.paragraphs)
+    assert "Acme · Confidential" in footer_text
 
 
 def test_create_docx_requires_content():
@@ -115,6 +153,9 @@ def test_create_xlsx_types_and_formula_text():
     assert sheet["A3"].data_type == "s"
     assert sheet["B3"].value is None
     assert workbook.sheetnames == ["Budget"]
+    assert sheet.freeze_panes == "A2"
+    assert sheet.auto_filter.ref
+    assert sheet["A1"].font.bold is True
 
 
 def test_update_xlsx_add_set_and_append():
@@ -153,6 +194,7 @@ def test_create_and_update_pptx():
         slides=[{"title": "Kickoff", "bullets": ["One", "Two"], "notes": "Say hello"}],
     )
     assert created.mime_type == MIME_PPTX
+    assert _zip_has_color(created.content_base64, "0F766E")
     presentation = Presentation(io.BytesIO(base64.b64decode(created.content_base64)))
     assert len(presentation.slides) == 1
     texts = []
@@ -176,6 +218,33 @@ def test_create_and_update_pptx():
     assert title_shape.text_frame.text == "Start"
     body = next(shape for shape in presentation.slides[0].shapes if shape.name == "Body")
     assert "Một" in body.text_frame.text
+
+
+def test_create_docx_from_master_fills_slots():
+    master = create_docx(
+        title="{{title}}",
+        paragraphs=[{"text": "Hello {{display_name}}"}, {"text": "{{p1}}"}],
+    )
+    result = create_docx(
+        title="Quote",
+        paragraphs=[{"text": "Body line"}],
+        design={
+            "display_name": "Acme",
+            "master_content_base64": master.content_base64,
+            "tokens": {
+                "ink": "#0F172A",
+                "accent": "#0F766E",
+                "accent_soft": "#F8FAFC",
+                "line": "#E2E8F0",
+                "font": "Calibri",
+            },
+        },
+    )
+    text = _docx_text(result.content_base64)
+    assert "Quote" in text
+    assert "Acme" in text
+    assert "Body line" in text
+    assert "{{title}}" not in text
 
 
 def test_rejects_bad_name_base64_and_empty_edit():

@@ -12,6 +12,8 @@ Excel strings are stored as text so a leading `=` is not a formula.
 
 Updates take `content_base64` of the same package type. The server checks ZIP size and the expected OOXML part before parsing.
 
+**Amend (2026-10-27):** `create_docx`, `create_xlsx`, and `create_pptx` accept an optional `design` object (tokens, layout, footer, display name, emphasis, optional master Base64). When absent, the Weaver fallback palette is used. This server still does not read Mongo or call the agent; `datumbridge-agent` binds `design` from `document_designs` (ADR-0166). `update_*` does not restyle.
+
 ## Alternatives Considered
 
 - Emit OOXML from the model. Rejected: truncation and corrupt packages.

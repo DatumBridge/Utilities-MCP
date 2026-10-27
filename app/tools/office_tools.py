@@ -12,6 +12,7 @@ from app.schemas.inputs import JSON_LIST, PARAGRAPH_LIST, Text
 from app.schemas.office import (
     DocxParagraph,
     DocxTable,
+    OfficeDesignSpec,
     OfficeErrorBody,
     OfficeFileResponse,
     PptxSetTitle,
@@ -106,6 +107,23 @@ def register(mcp) -> None:
             description="Tables appended after the paragraphs.",
             json_schema_extra=_PLAIN,
         ),
+        design: Optional[OfficeDesignSpec] = Field(
+            default=None,
+            description="Runtime-filled workspace design. Deep should not invent colors; omit this field.",
+        ),
+        template_id: Optional[str] = Field(
+            default=None,
+            description="Template id from the Document design menu. Runtime resolves it into design.",
+        ),
+        layout: Optional[str] = Field(
+            default=None,
+            description="Layout from the Document design menu (full or compact).",
+        ),
+        emphasis: Optional[Text] = Field(
+            default=None,
+            description="Section name to accent with the company color.",
+            json_schema_extra={"x-datumbridge-encoding": "plain"},
+        ),
     ) -> OfficeFileResponse:
         """Create a .docx in memory and return standard Base64. Store it with Drive upload_file or Office 365 create_file (confirm=true, 4 MiB). No disk write.
 
@@ -119,6 +137,10 @@ Outputs: success, content_base64, file_name, mime_type, byte_length
                     title=title,
                     paragraphs=_dump(paragraphs),
                     tables=_dump(tables),
+                    design=design.model_dump() if design is not None else None,
+                    template_id=template_id,
+                    layout=layout,
+                    emphasis=emphasis,
                 )
             )
         except OfficeDocumentError as exc:
@@ -184,6 +206,23 @@ Outputs: success, content_base64, file_name, mime_type, byte_length, replacement
             default=None,
             description="Base name ending with .xlsx. Default workbook.xlsx. Not a path.",
         ),
+        design: Optional[OfficeDesignSpec] = Field(
+            default=None,
+            description="Runtime-filled workspace design. Deep should not invent colors; omit this field.",
+        ),
+        template_id: Optional[str] = Field(
+            default=None,
+            description="Template id from the Document design menu. Runtime resolves it into design.",
+        ),
+        layout: Optional[str] = Field(
+            default=None,
+            description="Layout from the Document design menu (table).",
+        ),
+        emphasis: Optional[Text] = Field(
+            default=None,
+            description="Column header name to accent with the company color.",
+            json_schema_extra={"x-datumbridge-encoding": "plain"},
+        ),
     ) -> OfficeFileResponse:
         """Create an .xlsx workbook in memory and return standard Base64. Store it with Drive upload_file or Office 365 create_file (confirm=true, 4 MiB). No disk write.
 
@@ -191,7 +230,16 @@ Outputs: success, content_base64, file_name, mime_type, byte_length, replacement
 Outputs: success, content_base64, file_name, mime_type, byte_length
         """
         try:
-            return _ok(build_xlsx(file_name=file_name, sheets=_dump(sheets)))
+            return _ok(
+                build_xlsx(
+                    file_name=file_name,
+                    sheets=_dump(sheets),
+                    design=design.model_dump() if design is not None else None,
+                    template_id=template_id,
+                    layout=layout,
+                    emphasis=emphasis,
+                )
+            )
         except OfficeDocumentError as exc:
             return _fail(exc)
         except Exception:
@@ -255,6 +303,23 @@ Outputs: success, content_base64, file_name, mime_type, byte_length
             default=None,
             description="Base name ending with .pptx. Default presentation.pptx. Not a path.",
         ),
+        design: Optional[OfficeDesignSpec] = Field(
+            default=None,
+            description="Runtime-filled workspace design. Deep should not invent colors; omit this field.",
+        ),
+        template_id: Optional[str] = Field(
+            default=None,
+            description="Template id from the Document design menu. Runtime resolves it into design.",
+        ),
+        layout: Optional[str] = Field(
+            default=None,
+            description="Layout from the Document design menu (title, section, or bullets).",
+        ),
+        emphasis: Optional[Text] = Field(
+            default=None,
+            description="Bullet text fragment to accent with the company color.",
+            json_schema_extra={"x-datumbridge-encoding": "plain"},
+        ),
     ) -> OfficeFileResponse:
         """Create a .pptx presentation in memory and return standard Base64. Store it with Drive upload_file or Office 365 create_file (confirm=true, 4 MiB). No disk write.
 
@@ -262,7 +327,16 @@ Outputs: success, content_base64, file_name, mime_type, byte_length
 Outputs: success, content_base64, file_name, mime_type, byte_length
         """
         try:
-            return _ok(build_pptx(file_name=file_name, slides=_dump(slides)))
+            return _ok(
+                build_pptx(
+                    file_name=file_name,
+                    slides=_dump(slides),
+                    design=design.model_dump() if design is not None else None,
+                    template_id=template_id,
+                    layout=layout,
+                    emphasis=emphasis,
+                )
+            )
         except OfficeDocumentError as exc:
             return _fail(exc)
         except Exception:

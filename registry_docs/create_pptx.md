@@ -22,6 +22,10 @@ When the user wants a new PowerPoint deck. Then pass `content_base64` and `file_
 |---|---|---|---|---|---|
 | `slides` | yes | array | `[{"title": "Kickoff", "bullets": ["One", "Two"], "notes": "Say hello"}]` | — | At least one slide. Each slide needs a title or at least one bullet. |
 | `file_name` | no | string | `"deck.pptx"` | — | Base name ending with `.pptx`. Default `presentation.pptx`. Not a path. |
+| `design` | no | object | — | — | Filled by the agent from the workspace document design. Do not invent colors. Omit this field. |
+| `template_id` | no | string | `"board"` | — | Template id from the Document design menu. |
+| `layout` | no | string | `"bullets"` | — | `title`, `section`, or `bullets` from the menu. |
+| `emphasis` | no | string | `"risk"` | — | Bullet fragment to accent. |
 
 ## Success fields
 
