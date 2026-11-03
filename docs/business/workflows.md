@@ -19,7 +19,7 @@ create_docx | create_xlsx | create_pptx
 
 ```text
 content_base64 from create_* or from a prior download
-    → update_docx | update_xlsx | update_pptx
+    → update_docx | update_xlsx | update_pptx | merge_office_template
          outputs: content_base64, file_name
     → Google Drive upload_file, or Office 365 create_file (confirm=true, max 4 MiB)
 ```

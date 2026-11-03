@@ -26,6 +26,7 @@ from app.services.office_documents import (
     create_docx as build_docx,
     create_pptx as build_pptx,
     create_xlsx as build_xlsx,
+    merge_office_template as fill_template,
     update_docx as edit_docx,
     update_pptx as edit_pptx,
     update_xlsx as edit_xlsx,
@@ -291,6 +292,55 @@ Outputs: success, content_base64, file_name, mime_type, byte_length
             return _fail(exc)
         except Exception:
             return _unexpected("Excel workbook")
+
+    @mcp.tool()
+    def merge_office_template(
+        content_base64: str = Field(
+            ...,
+            description="Master .docx or .xlsx as standard Base64 from Office 365 read_file. Not a path.",
+            json_schema_extra=_BASE64,
+        ),
+        file_name: Optional[str] = Field(
+            default=None,
+            description="Base name ending with .docx or .xlsx. Default follows the master kind.",
+        ),
+        fields: Optional[dict] = Field(
+            default=None,
+            description="Object whose keys replace {{key}} in the master. Values are text, numbers, or booleans. A JSON object string is accepted.",
+        ),
+        fields_overlay: Optional[dict] = Field(
+            default=None,
+            description="Same shape as fields. A non-empty value replaces that key. Use this for a value collected only on one branch.",
+        ),
+        rows: Optional[list] = Field(
+            default=None,
+            description="Excel only. Objects appended under the header row. Keys that are not headers are ignored. A JSON array string is accepted.",
+        ),
+        sheet_name: Optional[str] = Field(
+            default=None,
+            description="Excel worksheet that receives rows. Default is the first sheet.",
+        ),
+    ) -> OfficeFileResponse:
+        """Fill a Word or Excel master in memory. {{key}} is replaced from fields. Excel rows are appended under the header. No disk write and no cloud call.
+
+        Capabilities: utilities.merge_office_template
+Outputs: success, content_base64, file_name, mime_type, byte_length, replacements
+        """
+        try:
+            return _ok(
+                fill_template(
+                    content_base64=content_base64,
+                    file_name=file_name,
+                    fields=fields,
+                    fields_overlay=fields_overlay,
+                    rows=rows,
+                    sheet_name=sheet_name,
+                )
+            )
+        except OfficeDocumentError as exc:
+            return _fail(exc)
+        except Exception:
+            return _unexpected("merged Office file")
 
     @mcp.tool()
     def create_pptx(

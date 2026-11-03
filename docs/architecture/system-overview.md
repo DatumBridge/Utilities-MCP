@@ -2,6 +2,12 @@
 
 `utilities-mcp` is a side-effect-free MCP tool server. It reshapes text and builds Office Open XML packages in memory. It does not call a cloud API and does not write the caller's disk.
 
+## What changed (2026-11-03)
+
+| Area | Change | Why | Impacted components | Risks |
+|------|--------|-----|---------------------|-------|
+| Office merge | `merge_office_template` fills `{{key}}` and appends Excel rows | HR confirmation letters already have masters. `create_*` would build a different file | Tool Registry after Setup; workflows that pass `content_base64` from Office 365 `read_file` | Redeploy `utilities-mcp`, then Setup. Field values are not logged. |
+
 ## What changed (2026-10-15)
 
 | Area | Change | Why | Impacted components | Risks |

@@ -20,6 +20,7 @@ from app.services.office_documents import (
     create_docx,
     create_pptx,
     create_xlsx,
+    merge_office_template,
     update_docx,
     update_pptx,
     update_xlsx,
@@ -366,3 +367,66 @@ def test_slide_and_sheet_validation_messages():
     with pytest.raises(OfficeDocumentError) as value:
         create_xlsx(sheets=[{"name": "Budget", "rows": [[{"nested": 1}]]}])
     assert value.value.message == "value must be a string, number, boolean, or null"
+
+
+def test_merge_docx_replaces_placeholders_and_overlay():
+    master = create_docx(
+        file_name="letter.docx",
+        paragraphs=[{"text": "{{fullName}} / {{passportNumber}}"}],
+    )
+    result = merge_office_template(
+        content_base64=master.content_base64,
+        file_name="Xac-nhan-cong-tac.docx",
+        fields={"fullName": "employee_a", "passportNumber": "on-file"},
+        fields_overlay={"passportNumber": "supplement"},
+    )
+    assert result.file_name == "Xac-nhan-cong-tac.docx"
+    text = _docx_text(result.content_base64)
+    assert "employee_a" in text
+    assert "supplement" in text
+    assert "{{fullName}}" not in text
+    assert result.replacements == 2
+
+
+def test_merge_docx_rejects_rows_and_unknown_master():
+    master = create_docx(paragraphs=[{"text": "{{fullName}}"}])
+    with pytest.raises(OfficeDocumentError) as rows:
+        merge_office_template(
+            content_base64=master.content_base64,
+            fields={"fullName": "employee_a"},
+            rows=[{"fullName": "employee_a"}],
+        )
+    assert rows.value.message == "rows are only supported for an .xlsx master"
+    with pytest.raises(OfficeDocumentError) as missed:
+        merge_office_template(content_base64=master.content_base64, fields={"other": "x"})
+    assert missed.value.message == "replacement matched no text"
+
+
+def test_merge_xlsx_appends_rows_under_header():
+    master = create_xlsx(
+        file_name="roster.xlsx",
+        sheets=[{"name": "QTNNL", "headers": ["employeeCode", "fullName"], "rows": []}],
+    )
+    result = merge_office_template(
+        content_base64=master.content_base64,
+        file_name="xac-nhan-nghien-cuu-thi-truong.xlsx",
+        sheet_name="QTNNL",
+        fields={"asOfDate": "2026-11-03"},
+        rows=[{"employeeCode": "E0001", "fullName": "employee_a", "excel_row": "2"}],
+    )
+    workbook = load_workbook(io.BytesIO(base64.b64decode(result.content_base64)))
+    sheet = workbook["QTNNL"]
+    assert sheet["A2"].value == "E0001"
+    assert sheet["B2"].value == "employee_a"
+    assert sheet["C2"].value is None
+
+
+def test_merge_xlsx_accepts_one_object_as_a_row():
+    master = create_xlsx(sheets=[{"name": "QTNNL", "headers": ["employeeCode"], "rows": []}])
+    result = merge_office_template(
+        content_base64=master.content_base64,
+        rows={"employeeCode": "E0001"},
+        sheet_name="QTNNL",
+    )
+    workbook = load_workbook(io.BytesIO(base64.b64decode(result.content_base64)))
+    assert workbook["QTNNL"]["A2"].value == "E0001"

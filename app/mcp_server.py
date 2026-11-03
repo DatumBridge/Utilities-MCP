@@ -32,6 +32,7 @@ mcp = FastMCP(
     - json_stringify / json_parse: deterministic JSON text ↔ value
     - create_docx / update_docx, create_xlsx / update_xlsx, create_pptx / update_pptx:
       build or edit Office Open XML in memory and return content_base64.
+    - merge_office_template: replace {{key}} in a .docx or .xlsx master and, for Excel, append rows under the header.
       Spreadsheet strings are text, not formulas.
       Store with Google Drive upload_file, or Office 365 create_file (confirm=true, 4 MiB).
 

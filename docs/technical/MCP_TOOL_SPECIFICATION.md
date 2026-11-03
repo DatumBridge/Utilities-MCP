@@ -48,6 +48,7 @@ In-memory Office Open XML. Success: `{ success, content_base64, file_name, mime_
 | update_xlsx | content_base64 plus one edit | add sheets, set cells, append rows |
 | create_pptx | slides | 16:9, Title and Body shapes |
 | update_pptx | content_base64 plus one edit | replacements, titles, append slides |
+| merge_office_template | content_base64 plus fields or rows | `{{key}}` then Excel append. Overlay replaces non-empty keys |
 
 Argument samples: `registry_docs/<tool>.md`. Limits: [configuration.md](configuration.md).
 

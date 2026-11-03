@@ -10,3 +10,4 @@
 8. Packages larger than 8 MiB are rejected.
 9. Error codes are only `VALIDATION_ERROR`, `INVALID_BASE64`, and `INVALID_OFFICE_FILE`. All are `retryable: false`. `original_provider_error` is null because there is no provider.
 10. Deep Agent guides in `registry_docs/<tool>.md` are the argument contract. Do not invent tokens or Base64 samples.
+11. `merge_office_template` fills a master the caller already holds. It does not download OneDrive and it does not replace `create_docx` / `create_xlsx` when the user asked for a new file. Overlay values replace a key only when they are non-empty. Rows belong on Excel. Do not log the field values.

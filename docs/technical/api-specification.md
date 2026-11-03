@@ -28,6 +28,7 @@ All six tools return:
 | `update_xlsx` | `content_base64` plus one edit | add sheets, set cells, append rows |
 | `create_pptx` | `slides` | one slide per item |
 | `update_pptx` | `content_base64` plus one edit | replacements, titles, append slides |
+| `merge_office_template` | `content_base64` plus `fields` or `rows` | replace `{{key}}`, then append Excel rows |
 
 Argument samples and error messages: `registry_docs/<tool>.md`.
 

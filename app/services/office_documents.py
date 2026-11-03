@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import re
 import threading
 import zipfile
@@ -56,6 +57,9 @@ MAX_SET_CELLS = 500
 MAX_SLIDES = 80
 MAX_BULLETS = 30
 MAX_REPLACEMENTS = 50
+MAX_MERGE_FIELDS = 40
+MAX_MERGE_ROWS = 1_000
+_PLACEHOLDER = re.compile(r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}")
 
 MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -240,6 +244,202 @@ def update_xlsx(
             for column, value in enumerate(row_values, start=1):
                 worksheet.write(start + offset, column, value)
     return _finish(package.save(), name, kind)
+
+
+def merge_office_template(
+    *,
+    content_base64: str,
+    file_name: str | None = None,
+    fields=None,
+    fields_overlay=None,
+    rows=None,
+    sheet_name: str | None = None,
+) -> OfficeFile:
+    """Fill a .docx or .xlsx master. {{key}} is replaced from fields. Excel rows append under the header.
+
+    A non-empty overlay value replaces the same key. This server does not read a drive or write disk.
+    """
+    base = _merge_map(fields, "fields")
+    overlay = _merge_map(fields_overlay, "fields_overlay")
+    merged = dict(base)
+    for key, value in overlay.items():
+        if value != "":
+            merged[key] = value
+    parsed_rows = _merge_rows(rows)
+    if not merged and not parsed_rows:
+        raise OfficeDocumentError("VALIDATION_ERROR", "Provide fields or rows")
+    raw = _decode_master(content_base64)
+    kind = _master_kind(raw)
+    if kind == "docx":
+        if parsed_rows:
+            raise OfficeDocumentError("VALIDATION_ERROR", "rows are only supported for an .xlsx master")
+        edits = [{"find": "{{" + key + "}}", "replace": value} for key, value in merged.items()]
+        return update_docx(content_base64=content_base64, file_name=file_name, replacements=edits)
+    name = _file_name(file_name, "xlsx")
+    filled, matched = _replace_xlsx_placeholders(raw, merged)
+    if merged and matched == 0 and not parsed_rows:
+        raise OfficeDocumentError("VALIDATION_ERROR", "replacement matched no text")
+    if not parsed_rows:
+        return _finish(filled, name, "xlsx", replacements=matched)
+    header_sheet, headers = _xlsx_headers(filled, sheet_name)
+    width = len(headers)
+    if width == 0:
+        raise OfficeDocumentError("VALIDATION_ERROR", "the worksheet has no header row")
+    matrix = []
+    for record in parsed_rows:
+        matrix.append([record.get(column, "") for column in headers])
+    appended = update_xlsx(
+        content_base64=base64.b64encode(filled).decode("ascii"),
+        file_name=name,
+        append_rows=[{"sheet": header_sheet, "rows": matrix}],
+    )
+    return OfficeFile(
+        content_base64=appended.content_base64,
+        file_name=appended.file_name,
+        mime_type=appended.mime_type,
+        byte_length=appended.byte_length,
+        replacements=matched,
+    )
+
+
+def _merge_map(value, label: str) -> dict[str, str]:
+    if value is None or value == "" or value == {}:
+        return {}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise OfficeDocumentError("VALIDATION_ERROR", f"{label} must be a JSON object") from exc
+    if not isinstance(value, dict):
+        raise OfficeDocumentError("VALIDATION_ERROR", f"{label} must be an object")
+    if len(value) > MAX_MERGE_FIELDS:
+        raise OfficeDocumentError("VALIDATION_ERROR", f"Too many {label} (max {MAX_MERGE_FIELDS})")
+    mapped = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or _PLACEHOLDER.fullmatch("{{" + key + "}}") is None:
+            raise OfficeDocumentError("VALIDATION_ERROR", f"{label} key must be letters, numbers, and underscores")
+        if item is None:
+            mapped[key] = ""
+        elif isinstance(item, bool):
+            mapped[key] = "true" if item else "false"
+        elif isinstance(item, (int, float, str)):
+            mapped[key] = str(item)
+        else:
+            raise OfficeDocumentError("VALIDATION_ERROR", f"{label}.{key} must be text, a number, or a boolean")
+        if len(mapped[key]) > MAX_TEXT_CHARS:
+            raise OfficeDocumentError("VALIDATION_ERROR", f"{label}.{key} exceeds {MAX_TEXT_CHARS} characters")
+    return mapped
+
+
+def _merge_rows(value) -> list[dict[str, str]]:
+    if value is None or value == "" or value == []:
+        return []
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise OfficeDocumentError("VALIDATION_ERROR", "rows must be a JSON array") from exc
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, list):
+        raise OfficeDocumentError("VALIDATION_ERROR", "rows must be an array")
+    if len(value) > MAX_MERGE_ROWS:
+        raise OfficeDocumentError("VALIDATION_ERROR", f"Too many rows (max {MAX_MERGE_ROWS})")
+    records = []
+    for item in value:
+        if isinstance(item, str):
+            try:
+                item = json.loads(item)
+            except json.JSONDecodeError as exc:
+                raise OfficeDocumentError("VALIDATION_ERROR", "each row must be an object") from exc
+        if not isinstance(item, dict):
+            raise OfficeDocumentError("VALIDATION_ERROR", "each row must be an object")
+        records.append(_merge_map(item, "row"))
+    return records
+
+
+def _decode_master(content_base64: str) -> bytes:
+    if not isinstance(content_base64, str) or content_base64.strip() == "":
+        raise OfficeDocumentError("VALIDATION_ERROR", "content_base64 is required")
+    compact = standard_base64("".join(content_base64.split()))
+    try:
+        raw = base64.b64decode(compact, validate=True)
+    except Exception as exc:
+        raise OfficeDocumentError("INVALID_BASE64", f"Invalid Base64: {exc}") from exc
+    if len(raw) > MAX_BYTES or len(raw) < 4 or raw[:2] != b"PK":
+        raise OfficeDocumentError("INVALID_OFFICE_FILE", "Master must be a .docx or .xlsx file")
+    return raw
+
+
+def _master_kind(raw: bytes) -> str:
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as package:
+            names = {info.filename.replace("\\", "/") for info in package.infolist()}
+    except zipfile.BadZipFile as exc:
+        raise OfficeDocumentError("INVALID_OFFICE_FILE", "Master must be a .docx or .xlsx file") from exc
+    if "word/document.xml" in names:
+        return "docx"
+    if "xl/workbook.xml" in names:
+        return "xlsx"
+    raise OfficeDocumentError("INVALID_OFFICE_FILE", "Master must be a .docx or .xlsx file")
+
+
+def _replace_xlsx_placeholders(raw: bytes, fields: dict[str, str]) -> tuple[bytes, int]:
+    if not fields:
+        return raw, 0
+    matched = 0
+    source = zipfile.ZipFile(io.BytesIO(raw))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as dest:
+        for info in source.infolist():
+            data = source.read(info.filename)
+            name = info.filename.replace("\\", "/")
+            if name == "xl/sharedStrings.xml" or name.startswith("xl/worksheets/"):
+                root = etree.fromstring(data)
+                for node in root.iter():
+                    if etree.QName(node).localname != "t" or not node.text or "{{" not in node.text:
+                        continue
+                    node.text, count = _swap_placeholders(node.text, fields)
+                    matched += count
+                data = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+            dest.writestr(info.filename, data)
+    source.close()
+    return out.getvalue(), matched
+
+
+def _swap_placeholders(text: str, fields: dict[str, str]) -> tuple[str, int]:
+    count = 0
+
+    def replace(match: re.Match) -> str:
+        nonlocal count
+        key = match.group(1)
+        if key not in fields:
+            return match.group(0)
+        count += 1
+        return fields[key]
+
+    return _PLACEHOLDER.sub(replace, text), count
+
+
+def _xlsx_headers(raw: bytes, sheet_name: str | None) -> tuple[str, list[str]]:
+    workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
+    try:
+        if sheet_name:
+            if sheet_name not in workbook.sheetnames:
+                raise OfficeDocumentError("VALIDATION_ERROR", f"worksheet not found: {sheet_name}")
+            worksheet = workbook[sheet_name]
+        else:
+            worksheet = workbook.worksheets[0]
+        title = worksheet.title
+        first = next(worksheet.iter_rows(min_row=1, max_row=1, values_only=True), None)
+    finally:
+        workbook.close()
+    headers = []
+    for value in first or ():
+        if value is None or str(value).strip() == "":
+            break
+        headers.append(str(value).strip())
+    return title, headers
 
 
 def create_pptx(

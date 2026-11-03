@@ -14,6 +14,8 @@ Updates take `content_base64` of the same package type. The server checks ZIP si
 
 **Amend (2026-10-27):** `create_docx`, `create_xlsx`, and `create_pptx` accept an optional `design` object (tokens, layout, footer, display name, emphasis, optional master Base64). When absent, the Weaver fallback palette is used. This server still does not read Mongo or call the agent; `datumbridge-agent` binds `design` from `document_designs` (ADR-0166). `update_*` does not restyle.
 
+**Amend (2026-11-03):** `merge_office_template` fills an existing `.docx` or `.xlsx` master. `{{key}}` is replaced from `fields`. A non-empty `fields_overlay` value replaces that key. Excel `rows` are appended under the header of `sheet_name` (default: first sheet). A single object counts as one row. Word rejects `rows`. The tool still does not read OneDrive or write disk. Callers download the master with Office 365 `read_file` (no `excel_format`) and pass `content_base64`. `file_name` stays ASCII. Do not log field values.
+
 ## Alternatives Considered
 
 - Emit OOXML from the model. Rejected: truncation and corrupt packages.

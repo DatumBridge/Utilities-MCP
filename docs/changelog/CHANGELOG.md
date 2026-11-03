@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-03
+
+### Added
+
+- `merge_office_template`. Replaces `{{key}}` in a Word or Excel master and appends Excel rows under the header. No cloud call and no disk write. Redeploy the image and run Tool Registry Setup. See ADR-0001.
+
 ## 2026-10-19
 
 ### Fixed
