@@ -278,7 +278,13 @@ def merge_office_template(
     name = _file_name(file_name, "xlsx")
     filled, matched = _replace_xlsx_placeholders(raw, merged)
     if merged and matched == 0 and not parsed_rows:
-        raise OfficeDocumentError("VALIDATION_ERROR", "replacement matched no text")
+        keys = ", ".join("{{" + key + "}}" for key in list(merged.keys())[:8])
+        raise OfficeDocumentError(
+            "VALIDATION_ERROR",
+            "replacement matched no text — master has no placeholders for "
+            f"{keys or 'fields'} (and no rows were appended). Use a template with "
+            "{{token}} cells, or pass rows that match the sheet header.",
+        )
     if not parsed_rows:
         return _finish(filled, name, "xlsx", replacements=matched)
     header_sheet, headers = _xlsx_headers(filled, sheet_name)
