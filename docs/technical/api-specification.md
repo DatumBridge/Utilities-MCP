@@ -34,6 +34,8 @@ Argument samples and error messages: `registry_docs/<tool>.md`.
 
 ## Error codes
 
-`VALIDATION_ERROR`, `INVALID_BASE64` (update tools), `INVALID_OFFICE_FILE`.
+Office: `VALIDATION_ERROR`, `INVALID_BASE64` (update and `merge_office_template`), `INVALID_OFFICE_FILE`. The envelope includes `original_provider_error: null`.
 
-Missing required arguments are JSON-RPC `-32602` before the handler runs.
+Codec: `VALIDATION_ERROR`, `UNSUPPORTED_ENCODING`, `INVALID_BASE64`, `UTF8_DECODE_ERROR`, `JSON_ENCODE_ERROR`, `JSON_PARSE_ERROR`. That envelope has no `original_provider_error`.
+
+Every code is `retryable: false`. A missing schema-required argument is JSON-RPC `-32602` before the handler runs. Audience on every tool is `staff` / `none`. Samples and cases: `registry_docs/<tool>.md`.

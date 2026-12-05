@@ -37,6 +37,7 @@ def test_office_guides_match_tools_and_error_codes():
         "update_docx",
         "create_xlsx",
         "update_xlsx",
+        "merge_office_template",
         "create_pptx",
         "update_pptx",
     ]
@@ -53,6 +54,8 @@ def test_office_guides_match_tools_and_error_codes():
         assert "original_provider_error" in text
         assert "untrusted" in text.lower()
         assert "Do not invent a token" in text
+        assert "## Audience" in text
+        assert "| staff | none |" in text
         assert "-32602" in text
         assert "```json" in text
         assert "invalid_argument" not in text

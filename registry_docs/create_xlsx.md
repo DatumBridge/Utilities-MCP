@@ -6,6 +6,14 @@ Cell strings are stored as text. A value that starts with `=` is not an Excel fo
 
 This server has no account and no token. Do not invent a token, paste a secret, or pass `credentials_json`.
 
+## Audience
+
+The MCP server decides this row. Weaver copies it on Setup. This server has no connected account.
+
+| Who | Token |
+|---|---|
+| staff | none |
+
 ## Agent rules
 
 - Call this tool only to create a new .xlsx from the sheets below.

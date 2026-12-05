@@ -4,6 +4,14 @@ Edit an existing Word document (.docx) in memory and return new `content_base64`
 
 This server has no account and no token. Do not invent a token, paste a secret, or pass `credentials_json`.
 
+## Audience
+
+The MCP server decides this row. Weaver copies it on Setup. This server has no connected account.
+
+| Who | Token |
+|---|---|
+| staff | none |
+
 ## Agent rules
 
 - Call this tool only to change a .docx the user already has.

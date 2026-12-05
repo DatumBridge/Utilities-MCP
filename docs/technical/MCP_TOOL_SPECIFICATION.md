@@ -54,6 +54,8 @@ Argument samples: `registry_docs/<tool>.md`. Limits: [configuration.md](configur
 
 ## Error codes
 
-Codec: `VALIDATION_ERROR`, `UNSUPPORTED_ENCODING`, `INVALID_BASE64`, `UTF8_DECODE_ERROR`, `JSON_ENCODE_ERROR`, `JSON_PARSE_ERROR`.
+Codec: `VALIDATION_ERROR`, `UNSUPPORTED_ENCODING`, `INVALID_BASE64`, `UTF8_DECODE_ERROR`, `JSON_ENCODE_ERROR`, `JSON_PARSE_ERROR`. Envelope: `error_code`, `error_message`, `retryable` false. No `original_provider_error`.
 
-Office: `VALIDATION_ERROR`, `INVALID_BASE64` (update only), `INVALID_OFFICE_FILE`. `retryable` is false. `original_provider_error` is null.
+Office, including `merge_office_template`: `VALIDATION_ERROR`, `INVALID_BASE64` (not on create), `INVALID_OFFICE_FILE`. `retryable` is false. `original_provider_error` is null. `replacement matched no text` is a `VALIDATION_ERROR` message.
+
+Audience for every tool is `staff` and token `none`. Argument samples, success fields, and cases are in `registry_docs/<tool>.md`.
