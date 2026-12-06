@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **FastMCP 3.2.0.** Runtime pin is `fastmcp>=3.2.0,<4`. That closes the Windows `fastmcp install` command injection and the OAuth proxy consent gap, and drops `diskcache` (pickle cache, no patched release). Rebuild the image.
+
+## 2026-12-05
+
+### Changed
+
 - Every tool guide now follows the MCP vibe contract. Audience is `staff` and the token is `none`. Codec guides (`encode_base64`, `decode_base64`, `json_stringify`, `json_parse`) now include samples, success fields, and the error codes the handler returns. `merge_office_template` lists `VALIDATION_ERROR`, `INVALID_BASE64`, and `INVALID_OFFICE_FILE` instead of treating `replacement matched no text` as its own code. Rebuild and redeploy the image, then run Tool Registry Setup so Deep loads the new Docs.
 
 ## 2026-11-03
